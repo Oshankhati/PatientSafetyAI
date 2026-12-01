@@ -152,16 +152,27 @@ export function buildViewModel(raw, th) {
 }
 
 /** Health cards derived from /health, the WebSocket and the age of the last pose frame. */
-export function buildServices({ health, online, latency, ws, poseAt }) {
+export function buildServices({ health, systemHealth, online, latency, ws, poseAt }) {
   const age = poseAt ? Date.now() - poseAt : null;
   const fresh = age != null && age < STALE_MS;
   const model = health?.yolo_model ? String(health.yolo_model).split(/[\\/]/).pop() : '';
+  const cameraState = systemHealth?.camera;
+  const camera = cameraState === 'offline'
+    ? { sub: 'No camera frames received before timeout', badge: 'Offline', tone: 'bad' }
+    : cameraState === 'online'
+      ? { sub: 'Camera is receiving frames', badge: 'Online', tone: 'ok' }
+      : cameraState === 'starting'
+        ? { sub: 'Camera is starting', badge: 'Starting', tone: 'warn' }
+        : { sub: age == null ? 'No keypoints received yet' : fresh ? 'Receiving keypoints' : `Last frame ${Math.round(age / 1000)}s ago`, badge: fresh ? 'Online' : 'No signal', tone: fresh ? 'ok' : 'warn' };
+  const dbState = systemHealth?.database;
+  const notificationState = systemHealth?.notifications;
   return [
-    { id: 'camera', icon: 'camera', name: 'Pose pipeline', sub: age == null ? 'No keypoints received yet' : fresh ? 'Receiving keypoints' : `Last frame ${Math.round(age / 1000)}s ago`, badge: fresh ? 'Online' : 'No signal', tone: fresh ? 'ok' : 'warn' },
+    { id: 'camera', icon: 'camera', name: 'Pose pipeline', ...camera },
     { id: 'yolo', icon: 'cpu', name: 'YOLO model', sub: model || 'Not reported', badge: model ? 'Configured' : online ? 'Not reported' : 'Unknown', tone: model ? 'ok' : online ? 'warn' : 'bad' },
     { id: 'temporal', icon: 'cpu', name: 'Temporal model', sub: !online ? 'Not reported' : health.lstm_available ? 'LSTM available' : 'LSTM not available', badge: !online ? 'Unknown' : health.lstm_available ? 'Loaded' : 'Unavailable', tone: !online ? 'bad' : health.lstm_available ? 'ok' : 'warn' },
     { id: 'api', icon: 'cpu', name: 'FastAPI', sub: online ? `Latency ${latency}ms` : 'GET /health failed', badge: online ? 'Online' : 'Offline', tone: online ? 'ok' : 'bad' },
-    { id: 'db', icon: 'db', name: 'Database', sub: 'Not reported by /health', badge: 'Not reported', tone: 'warn' },
+    { id: 'db', icon: 'db', name: 'Database', sub: dbState ? `SQLite ${dbState}` : 'Not reported by health endpoint', badge: dbState || 'Not reported', tone: dbState === 'healthy' ? 'ok' : dbState === 'unavailable' ? 'bad' : 'warn' },
+    { id: 'notifications', icon: 'alert', name: 'Notification worker', sub: notificationState || 'Not reported by health endpoint', badge: notificationState || 'Unknown', tone: notificationState === 'healthy' ? 'ok' : notificationState === 'degraded' || notificationState === 'unavailable' ? 'warn' : 'warn' },
     { id: 'ws', icon: 'cpu', name: 'WebSocket', sub: '/ws/monitor', badge: ws === 'connected' ? 'Connected' : ws === 'connecting' ? 'Connecting' : 'Disconnected', tone: ws === 'connected' ? 'ok' : ws === 'connecting' ? 'warn' : 'bad' },
   ];
 }

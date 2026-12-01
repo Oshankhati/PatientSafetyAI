@@ -4,13 +4,27 @@ BACKEND (Terminal 1)
 cd D:\Doing
 .\.venv313\Scripts\Activate.ps1
 $env:PATIENTSAFETYAI_SECRET_KEY = "local-development-only-change-this"
+$env:ALERT_DEDUP_SECONDS = "30"
+$env:EMAIL_ENABLED = "true"
+$env:SMTP_HOST = "smtp.gmail.com"
+$env:SMTP_PORT = "587"
+$env:SMTP_USERNAME = "codecollab18@gmail.com"
+$env:SMTP_PASSWORD = "mrpdiykxeoyicdgk"
+$env:ALERT_EMAIL_FROM = "codecollab18@gmail.com"
+$env:ALERT_EMAIL_RECIPIENTS = "codecollab18@gmail.com"
+$env:EMAIL_ON_FALL = "true"
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 
 
-FRONTEND (Terminal 2)
 
-cd D:\Doing\frontend
-npm run dev
+
+$env:DEMO_MODE = "true"
+$env:DEMO_ALLOW_EXTERNAL_NOTIFICATIONS = "false"
+$env:ESCALATION_ENABLED = "true"
+$env:ESCALATION_LEVEL_2_SECONDS = "30"
+$env:ESCALATION_LEVEL_3_SECONDS = "60"
+
+
 
 
 CAMERA DEMO (Terminal 3, instead of dashboard camera)
@@ -18,6 +32,13 @@ CAMERA DEMO (Terminal 3, instead of dashboard camera)
 cd D:\Doing
 .\.venv313\Scripts\Activate.ps1
 python demo.py --source 0 --publish-api http://127.0.0.1:8000
+
+FRONTEND (Terminal 2)
+
+cd D:\Doing\frontend
+npm run dev
+
+
 
 
 
@@ -71,6 +92,12 @@ Terminal 1 - FastAPI backend (keep this terminal open):
    cd D:\Doing
    .\.venv313\Scripts\Activate.ps1
    $env:PATIENTSAFETYAI_SECRET_KEY = "local-development-only-change-this"
+   $env:ALERT_DEDUP_SECONDS = "30"
+   $env:DEMO_MODE = "true"
+   $env:DEMO_ALLOW_EXTERNAL_NOTIFICATIONS = "false"
+   $env:ESCALATION_ENABLED = "true"
+   $env:ESCALATION_LEVEL_2_SECONDS = "30"
+   $env:ESCALATION_LEVEL_3_SECONDS = "60"
    python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 
 This development key is for local use only; never use it in production.

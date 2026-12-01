@@ -226,10 +226,162 @@ Endpoints: `POST /auth/signup`, `POST /auth/login`, `GET /auth/me`,
 require a bearer token from login; `/health`, auth routes, and the pose-frame
 ingest route remain available for startup, account access, and the local demo.
 
+Alert lifecycle endpoints use the existing staff bearer token and WebSocket:
+`GET /api/alerts` (active), `GET /api/alerts/history`,
+`GET /api/alerts/{alert_id}`, and `POST /api/alerts/{alert_id}/acknowledge`
+`/resolve`, or `/escalate`. Existing fall/risk transitions are persisted in SQLite after
+the event manager emits them. `ALERT_DEDUP_SECONDS` controls the per-person
+and event-type cooldown (default 30 seconds). Browser alert sound is opt-in
+and plays once for each newly received medium-risk, high-risk, or confirmed-fall
+alert.
+
+### Escalation, system health, and presentation mode
+
+Confirmed active `FALL_CONFIRMED` and `HIGH_RISK` alerts can be escalated using
+the existing configured email, SMS, and push recipient lists. The defaults are
+Level 2 at 30 seconds after alert creation, then Level 3 60 seconds after Level
+2. Both timers and their execution state are stored in SQLite, so a backend
+restart does not discard scheduled work. Acknowledging or resolving an alert
+cancels its pending escalation. Existing channel enablement and event-routing
+rules still apply; escalation does not create another alert or send at frame
+frequency.
+
+Administrators can change notification routing, recipients, escalation delays,
+and camera/AI health timeouts under **Settings → Notifications and escalation**.
+Provider credentials (SMTP passwords, MSG91 keys, and VAPID private keys) remain
+backend environment variables and are never editable in the browser. The
+System Status page reads the authenticated `GET /api/system/health` endpoint,
+which reports database, camera, AI, WebSocket, notification queue, and safe
+delivery metrics. Camera frame stalls and stalled inference produce persisted
+system alerts; recovery closes the camera-offline alert.
+
+`DEMO_MODE=true` blocks real external notifications, including administrator
+test email/SMS/push, unless `DEMO_ALLOW_EXTERNAL_NOTIFICATIONS=true` is also
+explicitly set. This is intended for classroom presentations. Test-alert
+controls are Admin-only, mark alerts as test records, do not enqueue external
+notifications, and are excluded from production-alert health reporting.
+Automatic escalation can be controlled with `ESCALATION_ENABLED`,
+`ESCALATION_LEVEL_2_SECONDS`, and `ESCALATION_LEVEL_3_SECONDS`; timeout defaults
+are controlled by `CAMERA_FRAME_TIMEOUT_SECONDS` and
+`AI_INFERENCE_TIMEOUT_SECONDS`. Admin settings can override these values at
+runtime.
+
+For a classroom run, set these in the backend PowerShell terminal before
+starting Uvicorn:
+
+```powershell
+$env:DEMO_MODE = "true"
+$env:DEMO_ALLOW_EXTERNAL_NOTIFICATIONS = "false"
+$env:ESCALATION_ENABLED = "true"
+$env:ESCALATION_LEVEL_2_SECONDS = "30"
+$env:ESCALATION_LEVEL_3_SECONDS = "60"
+```
+
+Keep demo mode enabled while using the Admin test-alert buttons. To permit
+real provider delivery, deliberately set `DEMO_MODE=false` after checking the
+configured recipient lists and provider credentials.
+
+Additional endpoints:
+
+- `GET/PUT /api/notification-settings` (Admin)
+- `GET /api/system/health` (authenticated staff)
+- `POST /api/admin/test-alerts/{event_type}` (Admin; supported values are `MEDIUM_RISK`, `HIGH_RISK`, `FALL_CONFIRMED`, `RECOVERY`, and `CAMERA_OFFLINE`)
+- `POST /api/admin/test-escalation` (Admin)
+
+### Email, SMS, and browser push notifications
+
+Newly persisted alerts are placed on a background notification queue. Provider
+requests do not run inside YOLO, tracking, LSTM, or the inference request path.
+Email uses SMTP, SMS uses the MSG91 Flow API, and phone/browser push uses
+standard VAPID Web Push (including Android Chrome/PWA). This does not require
+or provide a native Android app or Firebase credentials. All channels are
+disabled by default; WebSocket alerts and local browser sound keep working
+without provider configuration. Failed channel deliveries are logged and do
+not prevent other channels from being attempted.
+
+Configure these values in the backend process environment; this repository
+does not load `.env` files:
+
+- SMTP: `EMAIL_ENABLED`, `SMTP_HOST`, `SMTP_PORT` (587 by default),
+  `SMTP_USERNAME`, `SMTP_PASSWORD`, `ALERT_EMAIL_FROM`,
+  comma-separated `ALERT_EMAIL_RECIPIENTS`.
+- MSG91: `SMS_ENABLED`, `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY`,
+  `MSG91_TEMPLATE_ID`, `MSG91_SENDER_ID`, and comma-separated
+  `ALERT_SMS_RECIPIENTS` (include country code). The approved MSG91 Flow
+  template must use `var1` event, `var2` person, `var3` zone/room, and
+  `var4` risk percentage.
+- Browser/Android Chrome Web Push: `PUSH_ENABLED`, `VAPID_PUBLIC_KEY`,
+  `VAPID_PRIVATE_KEY` (path to a private PEM file or encoded private key),
+  and `VAPID_SUBJECT` (a `mailto:` contact). The public key is returned only
+  to authenticated dashboard clients; private/provider credentials stay on
+  the backend.
+- Routing defaults: `EMAIL_ON_MEDIUM_RISK=false`,
+  `EMAIL_ON_HIGH_RISK=true`, `EMAIL_ON_FALL=true`;
+  `SMS_ON_MEDIUM_RISK=false`, `SMS_ON_HIGH_RISK=true`, `SMS_ON_FALL=true`;
+  `PUSH_ON_MEDIUM_RISK=false`, `PUSH_ON_HIGH_RISK=true`,
+  `PUSH_ON_FALL=true`, `PUSH_ON_RECOVERY=false`.
+
+Staff can register or disable their own browser devices in **Alerts**. Web
+Push requires a supported browser and a secure origin (localhost is allowed
+for development); install the dashboard as a PWA on Android Chrome if desired.
+New device tokens are never returned by the API. Notification history and the
+email/SMS/push test routes require a staff account with the `Admin` role.
+Public signup continues to create Nurse accounts; an administrator role must
+be provisioned by a trusted operator.
+
+Endpoints: `GET /api/notifications/devices`,
+`POST /api/notifications/devices/register`,
+`DELETE /api/notifications/devices/{device_id}`,
+`GET /api/notifications/push/public-key`,
+`GET /api/notifications/history` (Admin),
+`POST /api/notifications/test/email`, `/sms`, and `/push` (Admin).
+Test messages are explicitly labeled and never originate from inference.
+
+### Gmail Email Notifications
+
+The existing SMTP email provider supports Gmail. It uses STARTTLS on port 587
+(or implicit TLS on port 465). Email is sent by the existing background
+notification worker, not by the AI inference loop.
+
+1. Enable 2-Step Verification on the sender Gmail account.
+2. Create a Google App Password for this application.
+3. Use that App Password as `SMTP_PASSWORD`; never use the normal Gmail account
+   password.
+4. Configure the variables below in the same PowerShell session that starts
+   the backend. Replace `YOUR_GMAIL_APP_PASSWORD` locally; never put the actual
+   value in source files or documentation.
+5. Start the backend.
+6. Sign in as a staff account with the `Admin` role and call
+   `POST /api/notifications/test/email` using the existing bearer-token
+   authentication. The test message contains no patient data.
+7. Check the recipient Gmail inbox (and Spam) for
+   `[PatientSafetyAI] Test Email Notification`.
+
+```powershell
+$env:EMAIL_ENABLED = "true"
+$env:SMTP_HOST = "smtp.gmail.com"
+$env:SMTP_PORT = "587"
+$env:SMTP_USERNAME = "codecollab18@gmail.com"
+$env:SMTP_PASSWORD = "YOUR_GMAIL_APP_PASSWORD"
+$env:ALERT_EMAIL_FROM = "codecollab18@gmail.com"
+$env:ALERT_EMAIL_RECIPIENTS = "codecollab18@gmail.com"
+$env:EMAIL_ON_FALL = "true"
+```
+
+`SMTP_PORT` defaults to 587 if omitted. The backend does not load `.env` files.
+If email is enabled with missing settings, startup logs the missing variable
+names only; it does not print the password or stop AI detection. SMTP
+authentication, connection, TLS, timeout, sender, and recipient errors are
+logged and returned as sanitized messages without provider response details.
+Confirmed fall alerts use the same configured email service and existing
+deduplication; alerts are not sent once per frame.
+
 ### Tests
 
 ```bash
-python -m pytest tests -q -k "not slow"
+python -m pytest tests -q
+python -m compileall -q backend tests
+git diff --check
 ```
 
 The API tests set a local-only signing key in their test fixture. For Windows

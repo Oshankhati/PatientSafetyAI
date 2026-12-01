@@ -1,0 +1,16 @@
+{
+  "name": "PatientSafetyAI Clinical Monitoring",
+  "short_name": "PatientSafetyAI",
+  "start_url": "/?page=alerts",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/notification-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -8,6 +8,7 @@ const http = [
   '/monitor',
   '/risk',
   '/events',
+  '/api',
   '/patients',
   '/rooms',
   '/settings',

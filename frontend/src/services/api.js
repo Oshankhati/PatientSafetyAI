@@ -9,7 +9,7 @@ export async function apiRequest(path, { token, ...options } = {}) {
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const error = new Error(data?.detail || `${path}: HTTP ${res.status}`);
+    const error = new Error(data?.detail || data?.error || data?.message || `${path}: HTTP ${res.status}`);
     error.status = res.status;
     throw error;
   }
@@ -23,24 +23,28 @@ async function safe(path, fallback, token) {
 
 // Each endpoint is fetched independently so one failure never discards the others.
 export async function loadMonitoringData(token) {
-  const [health, state, events, patients, rooms, acknowledgements] = await Promise.all([
+  const [health, systemHealth, state, events, patients, rooms, acknowledgements, alerts] = await Promise.all([
     safe('/health', null),
+    safe('/api/system/health', null, token),
     safe('/monitor/state', null, token),
     safe('/events/latest?n=100', { events: [] }, token),
     safe('/patients', { patients: [] }, token),
     safe('/rooms', { rooms: [] }, token),
     safe('/events/acknowledgements', { acknowledgements: {} }, token),
+    safe('/api/alerts/history?limit=200', { alerts: [] }, token),
   ]);
   return {
     health: health.data,
+    systemHealth: systemHealth.data,
     latency: health.ms,
     state: state.data,
     events: Array.isArray(events.data?.events) ? events.data.events : [],
     patients: Array.isArray(patients.data?.patients) ? patients.data.patients : [],
     rooms: Array.isArray(rooms.data?.rooms) ? rooms.data.rooms : [],
     acknowledgements: acknowledgements.data?.acknowledgements || {},
-    errors: [health, state, events, patients, rooms, acknowledgements].filter(r => r.error).map(r => r.error),
-    unauthorized: [state, events, patients, rooms, acknowledgements].some(r => r.status === 401),
+    alerts: Array.isArray(alerts.data?.alerts) ? alerts.data.alerts : [],
+    errors: [health, systemHealth, state, events, patients, rooms, acknowledgements, alerts].filter(r => r.error).map(r => r.error),
+    unauthorized: [systemHealth, state, events, patients, rooms, acknowledgements, alerts].some(r => r.status === 401),
   };
 }
 
@@ -58,12 +62,74 @@ export async function saveSettings(token, settings) {
   return data.settings;
 }
 
+export async function loadNotificationSettings(token) {
+  const { data } = await apiRequest('/api/notification-settings', { token });
+  return data.settings;
+}
+
+export async function saveNotificationSettings(token, settings) {
+  const { data } = await apiRequest('/api/notification-settings', {
+    token,
+    method: 'PUT',
+    body: JSON.stringify(settings),
+  });
+  return data.settings;
+}
+
+export async function sendTestNotification(token, channel) {
+  const { data } = await apiRequest(`/api/notifications/test/${encodeURIComponent(channel)}`, {
+    token,
+    method: 'POST',
+  });
+  return data;
+}
+
+export async function createTestAlert(token, eventType) {
+  const { data } = await apiRequest(`/api/admin/test-alerts/${encodeURIComponent(eventType)}`, {
+    token,
+    method: 'POST',
+  });
+  return data.alert;
+}
+
+export async function createTestEscalation(token) {
+  const { data } = await apiRequest('/api/admin/test-escalation', {
+    token,
+    method: 'POST',
+  });
+  return data.alert;
+}
+
 export async function acknowledgeEvent(token, eventId) {
   const { data } = await apiRequest(`/events/${encodeURIComponent(eventId)}/acknowledge`, {
     token,
     method: 'POST',
   });
   return { ...data.acknowledgement, staff_name: data.staff.full_name };
+}
+
+export async function acknowledgeAlert(token, alertId) {
+  const { data } = await apiRequest(`/api/alerts/${encodeURIComponent(alertId)}/acknowledge`, {
+    token,
+    method: 'POST',
+  });
+  return data.alert;
+}
+
+export async function resolveAlert(token, alertId) {
+  const { data } = await apiRequest(`/api/alerts/${encodeURIComponent(alertId)}/resolve`, {
+    token,
+    method: 'POST',
+  });
+  return data.alert;
+}
+
+export async function escalateAlert(token, alertId) {
+  const { data } = await apiRequest(`/api/alerts/${encodeURIComponent(alertId)}/escalate`, {
+    token,
+    method: 'POST',
+  });
+  return data.alert;
 }
 
 export async function getCameraStatus(token) {

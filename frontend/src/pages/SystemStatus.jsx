@@ -1,13 +1,24 @@
-import { useState } from 'react';
 import Icon from '../components/Icon';
 import { Panel, PageHeading, Eyebrow } from '../components/ui';
 import { timeLabel } from '../utils';
 
-export default function SystemStatus({ services, online, updatedAt }) {
-  const [wsDown, setWsDown] = useState(true);
+function tone(status) {
+  if (['healthy', 'online', 'running', 'connected'].includes(status)) return 'ok';
+  if (['offline', 'unavailable', 'degraded', 'warning', 'disconnected'].includes(status)) return 'bad';
+  return 'warn';
+}
+
+export default function SystemStatus({ services, online, updatedAt, health, ws }) {
   const bad = services.filter(s => s.tone === 'bad').length;
   const warn = services.filter(s => s.tone === 'warn').length;
   const title = !online ? 'Backend not reachable' : bad ? 'Some services are down' : warn ? 'Operational, some services waiting' : 'All systems operational';
+  const actual = [
+    ['Database', health?.database || 'not reported'],
+    ['Camera', health?.camera || 'not reported'],
+    ['AI inference', health?.ai || 'not reported'],
+    ['Notification worker', health?.notifications || 'not reported'],
+    ['WebSocket clients', `${health?.websocket?.connected_clients ?? 0} connected`],
+  ];
   return (
     <>
       <PageHeading title="System Status" sub="Live health of the monitoring pipeline" />
@@ -22,12 +33,28 @@ export default function SystemStatus({ services, online, updatedAt }) {
           </article>
         ))}
       </div>
-      <Panel title="Error state preview" sub="Component behavior if a dependency becomes unavailable">
-        {wsDown ? (
-          <div className="err-banner"><span className="err-icon">!</span>
-            <div><b>WebSocket disconnected</b><small>Live data is unavailable. Patient states will show “No signal” until the connection is restored.</small></div>
-            <button className="btn white" onClick={() => setWsDown(false)}>Retry connection</button></div>
-        ) : <div className="ok-banner slim"><b>WebSocket reconnected</b><button className="link" onClick={() => setWsDown(true)}>Show error state again</button></div>}
+      <Panel title="Backend health" sub="Live health checks and recent system metrics">
+        <div className="health-detail-grid">
+          {actual.map(([name, value]) => {
+            const status = name === 'WebSocket clients' ? ws || 'disconnected' : value;
+            return (
+              <div className="health-detail" key={name}>
+                <span>{name}</span>
+                <b className={tone(status)}>{value}</b>
+              </div>
+            );
+          })}
+          <div className="health-detail"><span>Frames processed</span><b>{health?.camera_frames_processed ?? '—'}</b></div>
+          <div className="health-detail"><span>Current FPS</span><b>{health?.fps ?? '—'}</b></div>
+          <div className="health-detail"><span>Notification queue</span><b>{health?.notification_queue_size ?? '—'}</b></div>
+          <div className="health-detail"><span>Failed notifications</span><b className={health?.notification_failures ? 'bad' : 'ok'}>{health?.notification_failures ?? '—'}</b></div>
+        </div>
+        {health?.demo_mode && <div className="demo-mode-note safe"><b>Demo mode is active.</b><span>External notifications are suppressed unless explicitly allowed by the backend environment.</span></div>}
+        {health?.camera_last_error && <p className="validity bad" role="status">Camera: {health.camera_last_error}</p>}
+        {health?.last_notification_failure && (
+          <p className="muted">Last delivery failure: {health.last_notification_failure.channel} at {timeLabel(health.last_notification_failure.attempted_at)}. Provider details are not shown here.</p>
+        )}
+        {health?.last_alert && <p className="muted">Latest production alert: {health.last_alert.event_type} · Person {health.last_alert.person_id ?? '—'} · {timeLabel(health.last_alert.created_at)}</p>}
       </Panel>
       <div className="state-grid">
         <Panel><Eyebrow>LOADING STATE</Eyebrow><div className="skel w100" /><div className="skel-row"><div className="skel" /><div className="skel" /></div><div className="skel w40" /></Panel>

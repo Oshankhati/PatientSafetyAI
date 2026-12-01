@@ -6,7 +6,7 @@ From `D:\Doing`, follow the setup and three-terminal run commands in
 [`run_commands.txt`](../run_commands.txt).
 
 Vite proxies the backend API routes (`/health`, `/monitor`, `/risk`, `/events`,
-`/patients`, `/rooms`, `/auth`, `/predict`, and `/camera`) and the WebSocket
+`/api`, `/patients`, `/rooms`, `/auth`, `/predict`, and `/camera`) and the WebSocket
 `/ws/monitor` to `127.0.0.1:8000`
 (change TARGET in vite.config.js; or set VITE_API_URL / VITE_WS_URL in a .env file).
 
@@ -14,13 +14,22 @@ Vite proxies the backend API routes (`/health`, `/monitor`, `/risk`, `/events`,
 | Screen | Source |
 |---|---|
 | Live skeleton, risk score, prediction, fall banner | GET /monitor/state + WebSocket /ws/monitor (instant on every processed frame) |
-| Events, Alerts, Notifications, Analytics | GET /events/latest?n=100 |
+| Events, Analytics | GET /events/latest?n=100 |
+| Active alerts and alert history | GET /api/alerts and GET /api/alerts/history |
 | Patients, Rooms, zone overlay in Settings | GET /patients, GET /rooms (rooms[].zones) |
 | System Status | GET /health + WebSocket state + age of the last pose frame |
 | Risk-history charts | live risk scores recorded in the browser while the page is open |
 
-## Not available from the backend yet (handled in the browser)
-- Acknowledge (alerts) and Settings > Save are stored in this browser only; the backend has no endpoints for them.
+## Alert lifecycle
+- Acknowledge, resolve, and escalation actions use authenticated `/api/alerts`
+  routes and are persisted in SQLite; lifecycle updates are broadcast over `/ws/monitor`.
+- Alert sound is browser-local, opt-in, and only plays once when a new supported
+  high-severity alert is received.
+- Browser/Android Chrome Web Push can be enabled from the Alerts page after the
+  backend is configured with VAPID keys. Device registration is authenticated,
+  device tokens are not returned by the API, and each user can disable their
+  own registered browser. Email, SMS, and push provider credentials remain
+  backend-only.
 - Database health is shown as "Not reported" (/health does not return it).
 
 ## Notes

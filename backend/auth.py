@@ -81,6 +81,12 @@ def require_staff(
     return get_staff_from_token(credentials.credentials)
 
 
+def require_admin(staff: dict = Depends(require_staff)) -> dict:
+    if str(staff.get("role", "")).strip().lower() != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required.")
+    return staff
+
+
 @router.post("/signup")
 def signup(data: SignupRequest):
     initialize_database()

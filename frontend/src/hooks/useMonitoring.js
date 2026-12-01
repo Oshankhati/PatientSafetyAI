@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadMonitoringData } from '../services/api';
 import { POLL_MS, WS_URL } from '../config';
+import {
+  playAlertSound,
+  isAlertSoundUnlocked,
+  readAlertSoundPreference,
+  unlockAlertSound,
+  writeAlertSoundPreference,
+} from '../utils/alertSound';
 
-const EMPTY = { health: null, latency: null, state: null, events: [], patients: [], rooms: [], errors: [] };
+const EMPTY = { health: null, latency: null, state: null, events: [], patients: [], rooms: [], alerts: [], errors: [] };
 const KEY = 'psai.risk-history.v1';
 const KEEP_MS = 7 * 86400000, MAX_POINTS = 5000;
 
@@ -35,8 +42,49 @@ export default function useMonitoring(token, onUnauthorized) {
   const [ws, setWs] = useState('connecting');
   const [poseAt, setPoseAt] = useState(null);
   const [history, setHistory] = useState(loadHistory);
+  const [soundEnabled, setSoundEnabled] = useState(readAlertSoundPreference);
+  const [soundUnlocked, setSoundUnlocked] = useState(isAlertSoundUnlocked);
+  const [wsNotice, setWsNotice] = useState('');
   const histRef = useRef(history);
   const lastWrite = useRef(0);
+  const soundEnabledRef = useRef(soundEnabled);
+  const seenAlertIds = useRef(new Set());
+  const hadConnection = useRef(false);
+
+  useEffect(() => { soundEnabledRef.current = soundEnabled; }, [soundEnabled]);
+
+  const enableAlertSound = useCallback(async () => {
+    try {
+      const available = await unlockAlertSound();
+      if (!available) {
+        setWsNotice('This browser does not support alert audio.');
+        return;
+      }
+      setSoundEnabled(true);
+      setSoundUnlocked(true);
+      soundEnabledRef.current = true;
+      writeAlertSoundPreference(true);
+    } catch (error) {
+      setWsNotice(`Could not enable alert sound: ${error.message}`);
+    }
+  }, []);
+
+  const disableAlertSound = useCallback(() => {
+    setSoundEnabled(false);
+    soundEnabledRef.current = false;
+    writeAlertSoundPreference(false);
+  }, []);
+
+  const mergeAlert = useCallback(alert => {
+    if (!alert?.alert_id) return;
+    setData(current => ({
+      ...current,
+      alerts: [
+        alert,
+        ...(current.alerts || []).filter(item => item.alert_id !== alert.alert_id),
+      ],
+    }));
+  }, []);
 
   const record = useCallback(state => {
     if (hasPose(state)) setPoseAt(Date.now());
@@ -69,13 +117,43 @@ export default function useMonitoring(token, onUnauthorized) {
         socket = new WebSocket(url);
       } catch { setWs('disconnected'); retry = setTimeout(open, 3000); return; }
       setWs('connecting');
-      socket.onopen = () => setWs('connected');
+      socket.onopen = () => {
+        setWs('connected');
+        if (hadConnection.current) {
+          setWsNotice('Real-time connection restored.');
+          window.setTimeout(() => setWsNotice(''), 5000);
+        }
+        hadConnection.current = true;
+      };
       socket.onmessage = ev => {
         let msg; try { msg = JSON.parse(ev.data); } catch { return; }
-        if (msg.type === 'update' && msg.result) {
+        if (msg.type === 'alert_created' && msg.alert) {
+          const id = msg.alert.alert_id;
+          const isNew = id && !seenAlertIds.current.has(id);
+          if (id) seenAlertIds.current.add(id);
+          mergeAlert(msg.alert);
+          if (isNew && soundEnabledRef.current) {
+            try { playAlertSound(msg.alert.event_type); } catch { /* Audio is optional. */ }
+          }
+        } else if (
+          (
+            msg.type === 'alert_acknowledged'
+            || msg.type === 'alert_resolved'
+            || msg.type === 'alert_escalated'
+          )
+          && msg.alert
+        ) {
+          mergeAlert(msg.alert);
+        } else if (msg.type === 'update' && msg.result) {
           setData(d => ({ ...d, state: msg.result })); record(msg.result);
           clearTimeout(debounce); debounce = setTimeout(refresh, 400); // pick up the newly stored event
         } else if (msg.type === 'snapshot') {
+          if (Array.isArray(msg.alerts)) {
+            setData(d => ({ ...d, alerts: msg.alerts }));
+            msg.alerts.forEach(alert => {
+              if (alert.alert_id) seenAlertIds.current.add(alert.alert_id);
+            });
+          }
           if (msg.result) {
             setData(d => ({ ...d, state: msg.result }));
             record(msg.result);
@@ -83,12 +161,33 @@ export default function useMonitoring(token, onUnauthorized) {
           refresh();
         }
       };
-      socket.onclose = () => { if (!closed) { setWs('disconnected'); retry = setTimeout(open, 3000); } };
+      socket.onclose = () => {
+        if (!closed) {
+          setWs('disconnected');
+          if (hadConnection.current) {
+            setWsNotice('Real-time connection lost. Reconnecting…');
+          }
+          retry = setTimeout(open, 3000);
+        }
+      };
       socket.onerror = () => socket.close();
     };
     open();
     return () => { closed = true; clearTimeout(retry); clearTimeout(debounce); socket?.close(); };
-  }, [record, refresh, token]);
+  }, [mergeAlert, record, refresh, token]);
 
-  return { ...data, online: Boolean(data.health), updated, refresh, ws, poseAt, history };
+  return {
+    ...data,
+    online: Boolean(data.health),
+    updated,
+    refresh,
+    ws,
+    wsNotice,
+    poseAt,
+    history,
+    soundEnabled,
+    soundUnlocked,
+    enableAlertSound,
+    disableAlertSound,
+  };
 }
